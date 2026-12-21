@@ -549,84 +549,6 @@ private fun TasksScreen(
                 Spacer(Modifier.width(4.dp))
                 Text("مهمة")
             }
-
-            @Composable
-            private fun AssistantScreen(
-                messages: List<FocusViewModel.ChatMessage>,
-                onSend: (String) -> Unit
-            ) {
-                var draft by remember { mutableStateOf("") }
-                Column(Modifier.fillMaxSize()) {
-                    Text(
-                        "محرك محلي للقواعد والقوالب — لا إرسال خارج الجهاز",
-                        color = Muted,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            top = 8.dp,
-                            bottom = 12.dp
-                        )
-                    ) {
-                        items(messages) { message ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement =
-                                    if (message.fromAssistant) Arrangement.Start else Arrangement.End
-                            ) {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(0.86f),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor =
-                                            if (message.fromAssistant) CardColor else Blue.copy(alpha = 0.42f)
-                                    ),
-                                    shape = RoundedCornerShape(
-                                        topStart = 18.dp,
-                                        topEnd = 18.dp,
-                                        bottomStart = if (message.fromAssistant) 4.dp else 18.dp,
-                                        bottomEnd = if (message.fromAssistant) 18.dp else 4.dp
-                                    )
-                                ) {
-                                    Text(
-                                        message.text,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
-                            modifier = Modifier.weight(1f),
-                            placeholder = { Text("اسأل عن وقتك أو مهامك") },
-                            singleLine = true
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                onSend(draft)
-                                draft = ""
-                            },
-                            enabled = draft.isNotBlank()
-                        ) {
-                            Text("إرسال")
-                        }
-                    }
-                }
-            }
         }
         if (tasks.isEmpty()) {
             EmptyCard(
@@ -654,6 +576,84 @@ private fun TasksScreen(
                 showAddDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun AssistantScreen(
+    messages: List<FocusViewModel.ChatMessage>,
+    onSend: (String) -> Unit
+) {
+    var draft by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            "محرك محلي للقواعد والقوالب — لا إرسال خارج الجهاز",
+            color = Muted,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.bodySmall
+        )
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                top = 8.dp,
+                bottom = 12.dp
+            )
+        ) {
+            items(messages) { message ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement =
+                        if (message.fromAssistant) Arrangement.Start else Arrangement.End
+                ) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(0.86f),
+                        colors = CardDefaults.cardColors(
+                            containerColor =
+                                if (message.fromAssistant) CardColor else Blue.copy(alpha = 0.42f)
+                        ),
+                        shape = RoundedCornerShape(
+                            topStart = 18.dp,
+                            topEnd = 18.dp,
+                            bottomStart = if (message.fromAssistant) 4.dp else 18.dp,
+                            bottomEnd = if (message.fromAssistant) 18.dp else 4.dp
+                        )
+                    ) {
+                        Text(
+                            message.text,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                        )
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("اسأل عن وقتك أو مهامك") },
+                singleLine = true
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    onSend(draft)
+                    draft = ""
+                },
+                enabled = draft.isNotBlank()
+            ) {
+                Text("إرسال")
+            }
+        }
     }
 }
 
