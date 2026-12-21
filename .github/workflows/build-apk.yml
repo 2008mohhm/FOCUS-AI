@@ -1,0 +1,45 @@
+name: Build FOCUS AI APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Grant execute permission
+        run: chmod +x gradlew
+
+      - name: Assemble Debug APK
+        run: ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FOCUS-AI-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publish Debug APK to GitHub
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 && \
+            gh release upload latest app/build/outputs/apk/debug/app-debug.apk --clobber || \
+            gh release create latest app/build/outputs/apk/debug/app-debug.apk \
+              --title "FOCUS AI - Debug APK" \
+              --notes "نسخة الاختبار المبنية من GitHub Actions. الإصدارات المستقبلية تستبدل هذه الحزمة."
