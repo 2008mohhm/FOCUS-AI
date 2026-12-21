@@ -45,6 +45,11 @@ class FocusViewModel(
         SharingStarted.WhileSubscribed(5_000),
         emptyList()
     )
+    val selectedMascot = preferences.selectedMascot.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        "NOVA"
+    )
 
     val tasks = tasksRepository.tasks.stateIn(
         viewModelScope,
@@ -159,6 +164,10 @@ class FocusViewModel(
 
     fun deleteAppGoal(packageName: String) {
         launchSafely { appGoalRepository.delete(packageName) }
+    }
+
+    fun setMascot(mascot: String) {
+        launchSafely { preferences.setSelectedMascot(mascot) }
     }
 
     fun startDistractionMonitor() {

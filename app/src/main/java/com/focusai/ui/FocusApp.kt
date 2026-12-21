@@ -70,6 +70,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -102,6 +107,18 @@ private enum class Destination(val title: String) {
     ASSISTANT("المساعد")
 }
 
+private enum class MascotType(val key: String, val arabicName: String) {
+    NOVA("NOVA", "نورا"),
+    RABBIT("RABBIT", "أرنبة"),
+    FOX("FOX", "ثعلب"),
+    RACCOON("RACCOON", "راكون"),
+    PANDA("PANDA", "باندا"),
+    BEAR("BEAR", "دبدوب"),
+    CAT("CAT", "قطة"),
+    OWL("OWL", "بومة"),
+    PENGUIN("PENGUIN", "بطريق")
+}
+
 @Composable
 fun FocusApp(viewModel: FocusViewModel) {
     val context = LocalContext.current
@@ -113,6 +130,7 @@ fun FocusApp(viewModel: FocusViewModel) {
     val error by viewModel.error.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val appGoals by viewModel.appGoals.collectAsStateWithLifecycle()
+    val selectedMascot by viewModel.selectedMascot.collectAsStateWithLifecycle()
     var destination by remember { mutableStateOf(Destination.HOME) }
     var showSettings by remember { mutableStateOf(false) }
 
@@ -194,6 +212,8 @@ fun FocusApp(viewModel: FocusViewModel) {
                                 onRefresh = viewModel::refreshUsage,
                                 onOpenTasks = { destination = Destination.TASKS },
                                 onTaskCompleted = viewModel::setTaskCompleted,
+                                mascot = selectedMascot,
+                                onMascotChange = viewModel::setMascot,
                                 labelFor = viewModel::labelFor
                             )
                             Destination.FOCUS -> FocusScreen(
@@ -270,6 +290,8 @@ private fun HomeScreen(
     onRefresh: () -> Unit,
     onOpenTasks: () -> Unit,
     onTaskCompleted: (String, Boolean) -> Unit,
+    mascot: String,
+    onMascotChange: (String) -> Unit,
     labelFor: (String) -> String
 ) {
     val today = LocalDate.now().toString()
@@ -287,7 +309,7 @@ private fun HomeScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { MascotCard(tasks, todayUsage) }
+        item { MascotCard(tasks, todayUsage, mascot, onMascotChange) }
         if (!hasUsageAccess) {
             item {
                 UsageAccessCard(onOpenUsageAccess)
@@ -444,7 +466,14 @@ private fun UsageAccessCard(onOpenSettings: () -> Unit) {
 }
 
 @Composable
-private fun MascotCard(tasks: List<TaskEntity>, todayUsage: List<DailyUsageEntity>) {
+private fun MascotCard(
+    tasks: List<TaskEntity>,
+    todayUsage: List<DailyUsageEntity>,
+    selectedKey: String,
+    onMascotChange: (String) -> Unit
+) {
+    var showPicker by remember { mutableStateOf(false) }
+    val selected = MascotType.entries.firstOrNull { it.key == selectedKey } ?: MascotType.NOVA
     val transition = rememberInfiniteTransition(label = "mascot")
     val floatY by transition.animateFloat(
         initialValue = -5f,
@@ -478,12 +507,11 @@ private fun MascotCard(tasks: List<TaskEntity>, todayUsage: List<DailyUsageEntit
         colors = CardDefaults.cardColors(containerColor = CardColor),
         shape = RoundedCornerShape(24.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             Box(
                 modifier = Modifier.size(92.dp),
                 contentAlignment = Alignment.Center
@@ -492,46 +520,234 @@ private fun MascotCard(tasks: List<TaskEntity>, todayUsage: List<DailyUsageEntit
                     val cx = size.width / 2
                     val cy = size.height / 2 + floatY
                     drawCircle(
-                        color = Cyan.copy(alpha = glow),
+                        color = Cyan.copy(alpha = glow * 0.42f),
                         radius = size.minDimension * 0.42f
                     )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFE3FAFF), Cyan, Blue),
-                            center = androidx.compose.ui.geometry.Offset(cx - 12f, cy - 16f),
-                            radius = size.minDimension * 0.48f
-                        ),
-                        radius = size.minDimension * 0.31f,
-                        center = androidx.compose.ui.geometry.Offset(cx, cy)
-                    )
-                    drawCircle(
-                        color = Navy,
-                        radius = 4.dp.toPx(),
-                        center = androidx.compose.ui.geometry.Offset(cx - 10f, cy - 3f)
-                    )
-                    drawCircle(
-                        color = Navy,
-                        radius = 4.dp.toPx(),
-                        center = androidx.compose.ui.geometry.Offset(cx + 10f, cy - 3f)
-                    )
-                    drawArc(
-                        color = Navy,
-                        startAngle = 20f,
-                        sweepAngle = 140f,
-                        useCenter = false,
-                        topLeft = androidx.compose.ui.geometry.Offset(cx - 13f, cy - 1f),
-                        size = androidx.compose.ui.geometry.Size(26f, 14f),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
-                    )
+                    DrawCuteMascot(selected, cx, cy, size.minDimension)
                 }
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("نور، رفيقك في التركيز", fontWeight = FontWeight.Bold)
+                Text("${selected.arabicName}، رفيقك في التركيز", fontWeight = FontWeight.Bold)
                 Text(message, color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = { showPicker = true }) { Text("تغيير الكائن") }
             }
         }
     }
+    if (showPicker) {
+        MascotPickerDialog(
+            selected = selected,
+            onDismiss = { showPicker = false },
+            onSelect = { mascot ->
+                onMascotChange(mascot.key)
+                showPicker = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun MascotPickerDialog(
+    selected: MascotType,
+    onDismiss: () -> Unit,
+    onSelect: (MascotType) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("اختر رفيقك") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MascotType.entries.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { mascot ->
+                            Card(
+                                modifier = Modifier.weight(1f),
+                                colors = CardDefaults.cardColors(
+                                    containerColor =
+                                        if (selected == mascot) Blue.copy(alpha = 0.34f) else CardColor
+                                ),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Canvas(modifier = Modifier.size(72.dp)) {
+                                        val cx = size.width / 2
+                                        val cy = size.height / 2
+                                        DrawCuteMascot(mascot, cx, cy, size.minDimension)
+                                    }
+                                    Text(mascot.arabicName, fontWeight = FontWeight.Bold)
+                                    TextButton(onClick = { onSelect(mascot) }) {
+                                        Text(if (selected == mascot) "مختار" else "اختيار")
+                                    }
+                                }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إغلاق") } }
+    )
+}
+
+private fun DrawScope.DrawCuteMascot(
+    mascot: MascotType,
+    cx: Float,
+    cy: Float,
+    diameter: Float
+) {
+    val r = diameter * 0.31f
+    val shadowY = cy + r * 0.92f
+    drawOval(
+        color = Color(0x33000000),
+        topLeft = Offset(cx - r * 0.72f, shadowY - r * 0.12f),
+        size = Size(r * 1.44f, r * 0.24f)
+    )
+
+    val palette = when (mascot) {
+        MascotType.RABBIT -> Color(0xFFFFB6C1) to Color(0xFFFFF1F3)
+        MascotType.FOX -> Color(0xFFF47B32) to Color(0xFFFFE1C2)
+        MascotType.RACCOON -> Color(0xFF8A9199) to Color(0xFFD9DDE2)
+        MascotType.PANDA -> Color(0xFFF7F7F2) to Color(0xFFFDFDFB)
+        MascotType.BEAR -> Color(0xFFA96F45) to Color(0xFFDDB18B)
+        MascotType.CAT -> Color(0xFFE99A65) to Color(0xFFFFD1A8)
+        MascotType.OWL -> Color(0xFF9C7A55) to Color(0xFFE0C49A)
+        MascotType.PENGUIN -> Color(0xFF2E3A43) to Color(0xFFF8FAFB)
+        MascotType.NOVA -> Color(0xFF49D7F2) to Color(0xFFE3FAFF)
+    }
+
+    val head = palette.first
+    val muzzle = palette.second
+    val highlight = listOf(Color(0xFFFFFFFF), head, muzzle)
+
+    if (mascot == MascotType.RABBIT) {
+        drawOval(
+            color = head,
+            topLeft = Offset(cx - r * 0.60f, cy - r * 1.38f),
+            size = Size(r * 0.42f, r * 1.15f)
+        )
+        drawOval(
+            color = head,
+            topLeft = Offset(cx + r * 0.18f, cy - r * 1.38f),
+            size = Size(r * 0.42f, r * 1.15f)
+        )
+    } else if (mascot == MascotType.CAT) {
+        drawCircle(color = head, radius = r * 0.31f, center = Offset(cx - r * 0.64f, cy - r * 0.62f))
+        drawCircle(color = head, radius = r * 0.31f, center = Offset(cx + r * 0.64f, cy - r * 0.62f))
+    } else if (mascot == MascotType.BEAR) {
+        drawCircle(color = head, radius = r * 0.28f, center = Offset(cx - r * 0.66f, cy - r * 0.62f))
+        drawCircle(color = head, radius = r * 0.28f, center = Offset(cx + r * 0.66f, cy - r * 0.62f))
+    } else if (mascot == MascotType.PANDA) {
+        drawCircle(color = Color(0xFF30343A), radius = r * 0.30f, center = Offset(cx - r * 0.67f, cy - r * 0.62f))
+        drawCircle(color = Color(0xFF30343A), radius = r * 0.30f, center = Offset(cx + r * 0.67f, cy - r * 0.62f))
+    } else if (mascot == MascotType.FOX) {
+        drawCircle(color = head, radius = r * 0.35f, center = Offset(cx - r * 0.63f, cy - r * 0.58f))
+        drawCircle(color = head, radius = r * 0.35f, center = Offset(cx + r * 0.63f, cy - r * 0.58f))
+    } else if (mascot == MascotType.OWL) {
+        drawCircle(color = head, radius = r * 0.24f, center = Offset(cx - r * 0.60f, cy - r * 0.70f))
+        drawCircle(color = head, radius = r * 0.24f, center = Offset(cx + r * 0.60f, cy - r * 0.70f))
+    } else if (mascot == MascotType.PENGUIN) {
+        drawOval(
+            color = head,
+            topLeft = Offset(cx - r * 0.70f, cy - r * 0.30f),
+            size = Size(r * 1.40f, r * 1.65f)
+        )
+    }
+
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = highlight,
+            center = Offset(cx - r * 0.20f, cy - r * 0.28f),
+            radius = r * 1.25f
+        ),
+        radius = r,
+        center = Offset(cx, cy)
+    )
+
+    if (mascot == MascotType.RACCOON) {
+        drawOval(
+            color = Color(0xFF4D5358),
+            topLeft = Offset(cx - r * 0.82f, cy - r * 0.20f),
+            size = Size(r * 1.64f, r * 0.70f)
+        )
+    } else if (mascot == MascotType.PANDA) {
+        drawOval(
+            color = Color(0xFF30343A),
+            topLeft = Offset(cx - r * 0.63f, cy - r * 0.35f),
+            size = Size(r * 0.56f, r * 0.43f)
+        )
+        drawOval(
+            color = Color(0xFF30343A),
+            topLeft = Offset(cx + r * 0.07f, cy - r * 0.35f),
+            size = Size(r * 0.56f, r * 0.43f)
+        )
+    } else if (mascot == MascotType.PENGUIN) {
+        drawOval(
+            color = muzzle,
+            topLeft = Offset(cx - r * 0.54f, cy - r * 0.18f),
+            size = Size(r * 1.08f, r * 1.28f)
+        )
+    } else if (mascot == MascotType.OWL) {
+        drawOval(
+            color = Color(0xFFF7F1DF),
+            topLeft = Offset(cx - r * 0.82f, cy - r * 0.30f),
+            size = Size(r * 0.76f, r * 0.74f)
+        )
+        drawOval(
+            color = Color(0xFFF7F1DF),
+            topLeft = Offset(cx + r * 0.06f, cy - r * 0.30f),
+            size = Size(r * 0.76f, r * 0.74f)
+        )
+    }
+
+    if (mascot != MascotType.PENGUIN) {
+        val eyeColor = if (mascot == MascotType.PANDA || mascot == MascotType.RACCOON) Color(0xFF20252A) else Navy
+        drawCircle(color = eyeColor, radius = r * 0.075f, center = Offset(cx - r * 0.34f, cy - r * 0.10f))
+        drawCircle(color = eyeColor, radius = r * 0.075f, center = Offset(cx + r * 0.34f, cy - r * 0.10f))
+    } else {
+        drawCircle(color = Color(0xFF1E252A), radius = r * 0.080f, center = Offset(cx - r * 0.30f, cy - r * 0.08f))
+        drawCircle(color = Color(0xFF1E252A), radius = r * 0.080f, center = Offset(cx + r * 0.30f, cy - r * 0.08f))
+    }
+
+    val nose = when (mascot) {
+        MascotType.FOX -> Color(0xFF5A2D1F)
+        MascotType.RABBIT -> Color(0xFFE88A99)
+        MascotType.PANDA -> Color(0xFF20252A)
+        MascotType.PENGUIN -> Color(0xFFF7B84B)
+        MascotType.OWL -> Color(0xFFD8A12F)
+        else -> Color(0xFF4A3B35)
+    }
+    drawCircle(color = nose, radius = r * 0.09f, center = Offset(cx, cy + r * 0.19f))
+    drawArc(
+        color = Navy,
+        startAngle = 20f,
+        sweepAngle = 140f,
+        useCenter = false,
+        topLeft = Offset(cx - r * 0.24f, cy + r * 0.23f),
+        size = Size(r * 0.48f, r * 0.22f),
+        style = Stroke(width = r * 0.035f)
+    )
 }
 
 @Composable
