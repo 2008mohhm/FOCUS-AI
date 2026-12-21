@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.focusai.data.DailyUsageEntity
 
 class FocusViewModel(
     private val tasksRepository: TaskRepository,
@@ -26,6 +27,16 @@ class FocusViewModel(
     private val preferences: FocusPreferences,
     private val appContext: Context
 ) : ViewModel() {
+    data class ChatMessage(val text: String, val fromAssistant: Boolean)
+
+    private val _chatMessages = MutableStateFlow(
+        listOf(ChatMessage(
+            "مرحبًا، أنا مساعد FOCUS AI المحلي. اسألني عن وقتك، مهامك، أو أكثر التطبيقات استخدامًا.",
+            true
+        ))
+    )
+    val chatMessages = _chatMessages.asStateFlow()
+
     val tasks = tasksRepository.tasks.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
@@ -125,6 +136,81 @@ class FocusViewModel(
     }
 
     fun labelFor(packageName: String): String = usageRepository.appLabel(packageName)
+
+    fun sendChatMessage(message: String) {
+        val cleaned = message.trim()
+        if (cleaned.isBlank()) return
+        viewModelScope.launch {
+            _chatMessages.value = _chatMessages.value + ChatMessage(cleaned, false)
+            val reply = buildOfflineReply(cleaned)
+            _chatMessages.value = _chatMessages.value + ChatMessage(reply, true)
+        }
+    }
+
+    private suspend fun buildOfflineReply(question: String): String {
+        val taskList = tasks.value
+        val openTasks = taskList.count { !it.isCompleted }
+        val completedTasks = taskList.count { it.isCompleted }
+        val usageRows = usageRows.value
+        val today = LocalDate.now().toString()
+        val todayRows = usageRows.filter { it.date == today }
+        val totalToday = todayRows.sumOf { it.durationMillis }
+        val topApps = todayRows
+            .sortedByDescending { it.durationMillis }
+            .take(3)
+
+        val normalized = question.lowercase()
+        return when {
+            normalized.contains("وقت") || normalized.contains("استهلاك") ||
+                normalized.contains("هاتف") -> {
+                if (todayRows.isEmpty()) {
+                    "لا توجد بيانات استخدام محلية لهذا اليوم بعد. فعّل مراقبة الاستخدام ومنح صلاحية Usage Access، ثم حدّث البيانات من شاشة نشاطي."
+                } else {
+                    val apps = topApps.joinToString("، ") { row ->
+                        "${labelFor(row.packageName)} (${formatChatDuration(row.durationMillis)})"
+                    }
+                    "استهلاك الهاتف المسجل اليوم هو ${formatChatDuration(totalToday)}. أكثر استخدامًا: $apps."
+                }
+            }
+            normalized.contains("مهمة") || normalized.contains("مهام") ||
+                normalized.contains("إنجاز") -> {
+                if (taskList.isEmpty()) {
+                    "لا توجد مهام مسجلة. أضف مهمة في قسم المهام لأبدأ بمتابعة إنجازك."
+                } else {
+                    "لديك حاليًا $openTasks مهمة مفتوحة و$completedTasks مهمة مكتملة."
+                }
+            }
+            normalized.contains("تركيز") || normalized.contains("بومودورو") ||
+                normalized.contains("تشتت") -> {
+                    "سجل تركيزك وسيقفز أداء يومك عندما تُحدد بداية ونهاية جلسة واحدة بلا تبديل التطبيقات. وضع جلسات التركيز المؤقتة والمنع التلقائي لم يُنفّذا بعد في هذه المرحلة."
+            }
+            normalized.contains("خصوصية") || normalized.contains("بيانات") ||
+                normalized.contains("خارج") || normalized.contains("انترنت") ||
+                normalized.contains("إنترنت") -> {
+                "أعمل بالكامل على الجهاز ولا أرسل أي محتوى للإنترنت في النسخة الحالية. تُحلل المهام وملخصات الاستخدام المحلية فقط."
+            }
+            normalized.contains("نصيحة") || normalized.contains("اقترح") ||
+                normalized.contains("تحسين") -> {
+                if (todayRows.isEmpty()) {
+                    "ابدأ بمهام واضحة قصيرة، مثل مهمة واحدة لا تتجاوز 25 دقيقة. تزداد جودة النصائح بعد توفر بيانات الاستخدام."
+                } else {
+                    val top = topApps.firstOrNull()
+                    val appAdvice = top?.let {
+                        "ابدأ بتحديد مدة محدودة لـ${labelFor(it.packageName)}، فهو التطبيق الأعلى تسجيلًا اليوم."
+                    } ?: "ابدأ بتحديد موعد واضح لأهم مهمة."
+                    "قسّم عملك إلى جلسات 25 دقيقة، وخذ استراحة قصيرة بين الجلسات. $appAdvice"
+                }
+            }
+            else -> "يمكنني تلخيص وقت الهاتف، مهامك، التطبيقات الأعلى استخدامًا، ونصائح التركيز. اسأل: «كم استهلك هاتفي؟» أو «ما مهامي؟»"
+        }
+    }
+
+    private fun formatChatDuration(millis: Long): String {
+        val minutes = millis / 60_000
+        val hours = minutes / 60
+        val remaining = minutes % 60
+        return if (hours > 0) "${hours}س و${remaining}د" else "${remaining}د"
+    }
 
     private fun launchSafely(action: suspend () -> Unit) {
         viewModelScope.launch {

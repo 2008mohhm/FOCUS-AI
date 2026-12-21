@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Refresh
@@ -88,7 +89,8 @@ private val Muted = Color(0xFF9AAAC0)
 private enum class Destination(val title: String) {
     HOME("الرئيسية"),
     ACTIVITY("نشاطي"),
-    TASKS("المهام")
+    TASKS("المهام"),
+    ASSISTANT("المساعد")
 }
 
 @Composable
@@ -100,6 +102,7 @@ fun FocusApp(viewModel: FocusViewModel) {
     val hasUsageAccess by viewModel.hasUsageAccess.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     var destination by remember { mutableStateOf(Destination.HOME) }
     var showSettings by remember { mutableStateOf(false) }
 
@@ -129,6 +132,7 @@ fun FocusApp(viewModel: FocusViewModel) {
                                                 Destination.HOME -> Icons.Outlined.Home
                                                 Destination.ACTIVITY -> Icons.Outlined.Analytics
                                                 Destination.TASKS -> Icons.Outlined.CheckCircle
+                                                Destination.ASSISTANT -> Icons.Outlined.ChatBubbleOutline
                                             },
                                             contentDescription = item.title
                                         )
@@ -191,6 +195,10 @@ fun FocusApp(viewModel: FocusViewModel) {
                                 tasks = tasks,
                                 onAddTask = viewModel::addTask,
                                 onTaskCompleted = viewModel::setTaskCompleted
+                            )
+                            Destination.ASSISTANT -> AssistantScreen(
+                                messages = chatMessages,
+                                onSend = viewModel::sendChatMessage
                             )
                         }
                     }
@@ -540,6 +548,84 @@ private fun TasksScreen(
                 Icon(Icons.Outlined.Add, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
                 Text("مهمة")
+            }
+
+            @Composable
+            private fun AssistantScreen(
+                messages: List<FocusViewModel.ChatMessage>,
+                onSend: (String) -> Unit
+            ) {
+                var draft by remember { mutableStateOf("") }
+                Column(Modifier.fillMaxSize()) {
+                    Text(
+                        "محرك محلي للقواعد والقوالب — لا إرسال خارج الجهاز",
+                        color = Muted,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            top = 8.dp,
+                            bottom = 12.dp
+                        )
+                    ) {
+                        items(messages) { message ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement =
+                                    if (message.fromAssistant) Arrangement.Start else Arrangement.End
+                            ) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(0.86f),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor =
+                                            if (message.fromAssistant) CardColor else Blue.copy(alpha = 0.42f)
+                                    ),
+                                    shape = RoundedCornerShape(
+                                        topStart = 18.dp,
+                                        topEnd = 18.dp,
+                                        bottomStart = if (message.fromAssistant) 4.dp else 18.dp,
+                                        bottomEnd = if (message.fromAssistant) 18.dp else 4.dp
+                                    )
+                                ) {
+                                    Text(
+                                        message.text,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("اسأل عن وقتك أو مهامك") },
+                            singleLine = true
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                onSend(draft)
+                                draft = ""
+                            },
+                            enabled = draft.isNotBlank()
+                        ) {
+                            Text("إرسال")
+                        }
+                    }
+                }
             }
         }
         if (tasks.isEmpty()) {
