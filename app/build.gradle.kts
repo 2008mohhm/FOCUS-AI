@@ -5,8 +5,10 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+import java.util.Properties
+
 val signingPropertiesFile = rootProject.file("keystore.properties")
-val signingProperties = java.util.Properties().apply {
+val signingProperties = Properties().apply {
     if (signingPropertiesFile.exists()) {
         signingPropertiesFile.inputStream().use { load(it) }
     }
