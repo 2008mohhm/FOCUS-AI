@@ -23,6 +23,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessTime
@@ -30,6 +36,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Refresh
@@ -79,6 +86,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import com.focusai.data.AppGoalEntity
 
 private val Navy = Color(0xFF07111F)
 private val CardColor = Color(0xFF111E31)
@@ -89,6 +97,7 @@ private val Muted = Color(0xFF9AAAC0)
 private enum class Destination(val title: String) {
     HOME("الرئيسية"),
     ACTIVITY("نشاطي"),
+    FOCUS("التركيز"),
     TASKS("المهام"),
     ASSISTANT("المساعد")
 }
@@ -103,6 +112,7 @@ fun FocusApp(viewModel: FocusViewModel) {
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
+    val appGoals by viewModel.appGoals.collectAsStateWithLifecycle()
     var destination by remember { mutableStateOf(Destination.HOME) }
     var showSettings by remember { mutableStateOf(false) }
 
@@ -131,6 +141,7 @@ fun FocusApp(viewModel: FocusViewModel) {
                                             when (item) {
                                                 Destination.HOME -> Icons.Outlined.Home
                                                 Destination.ACTIVITY -> Icons.Outlined.Analytics
+                                                Destination.FOCUS -> Icons.Outlined.TrackChanges
                                                 Destination.TASKS -> Icons.Outlined.CheckCircle
                                                 Destination.ASSISTANT -> Icons.Outlined.ChatBubbleOutline
                                             },
@@ -150,6 +161,8 @@ fun FocusApp(viewModel: FocusViewModel) {
                         hasUsageAccess = hasUsageAccess,
                         error = error,
                         onMonitoringChanged = viewModel::setMonitoringEnabled,
+                        onStartMonitor = viewModel::startDistractionMonitor,
+                        onStopMonitor = viewModel::stopDistractionMonitor,
                         onDeleteAll = viewModel::deleteAllData,
                         onBack = { showSettings = false },
                         modifier = Modifier.padding(padding)
@@ -182,6 +195,14 @@ fun FocusApp(viewModel: FocusViewModel) {
                                 onOpenTasks = { destination = Destination.TASKS },
                                 onTaskCompleted = viewModel::setTaskCompleted,
                                 labelFor = viewModel::labelFor
+                            )
+                            Destination.FOCUS -> FocusScreen(
+                                goals = appGoals,
+                                launchableApps = viewModel.launchableApps(),
+                                usageRows = usageRows,
+                                onSetGoal = viewModel::setAppGoal,
+                                onDeleteGoal = viewModel::deleteAppGoal,
+                                onToggleGoal = viewModel::setAppGoalEnabled
                             )
                             Destination.ACTIVITY -> ActivityScreen(
                                 usageRows = usageRows,
@@ -266,6 +287,7 @@ private fun HomeScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item { MascotCard(tasks, todayUsage) }
         if (!hasUsageAccess) {
             item {
                 UsageAccessCard(onOpenUsageAccess)
@@ -417,6 +439,97 @@ private fun UsageAccessCard(onOpenSettings: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium
             )
             Button(onClick = onOpenSettings) { Text("فتح إعداد Usage Access") }
+        }
+    }
+}
+
+@Composable
+private fun MascotCard(tasks: List<TaskEntity>, todayUsage: List<DailyUsageEntity>) {
+    val transition = rememberInfiniteTransition(label = "mascot")
+    val floatY by transition.animateFloat(
+        initialValue = -5f,
+        targetValue = 5f,
+        animationSpec = infiniteRepeatable(
+            tween(1800, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "float"
+    )
+    val glow by transition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.52f,
+        animationSpec = infiniteRepeatable(
+            tween(2200, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "glow"
+    )
+    val openTasks = tasks.count { !it.isCompleted }
+    val topUsage = todayUsage.maxByOrNull { it.durationMillis }
+    val message = when {
+        topUsage != null && topUsage.durationMillis >= 60 * 60 * 1000L ->
+            "رأيتُ جلسة طويلة اليوم. لنأخذ استراحة قصيرة ونستعد للمهمة التالية."
+        openTasks > 0 ->
+            "لديك $openTasks مهام مفتوحة. ابدأ بالأكثر أهمية، دقيقة واحدة الآن أفضل من تأجيلها."
+        else ->
+            "مساحتك هادئة اليوم. حدد مهمة صغيرة وخذ وقتًا لتقوم بها بتركيز."
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardColor),
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(92.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.size(92.dp)) {
+                    val cx = size.width / 2
+                    val cy = size.height / 2 + floatY
+                    drawCircle(
+                        color = Cyan.copy(alpha = glow),
+                        radius = size.minDimension * 0.42f
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFFE3FAFF), Cyan, Blue),
+                            center = androidx.compose.ui.geometry.Offset(cx - 12f, cy - 16f),
+                            radius = size.minDimension * 0.48f
+                        ),
+                        radius = size.minDimension * 0.31f,
+                        center = androidx.compose.ui.geometry.Offset(cx, cy)
+                    )
+                    drawCircle(
+                        color = Navy,
+                        radius = 4.dp.toPx(),
+                        center = androidx.compose.ui.geometry.Offset(cx - 10f, cy - 3f)
+                    )
+                    drawCircle(
+                        color = Navy,
+                        radius = 4.dp.toPx(),
+                        center = androidx.compose.ui.geometry.Offset(cx + 10f, cy - 3f)
+                    )
+                    drawArc(
+                        color = Navy,
+                        startAngle = 20f,
+                        sweepAngle = 140f,
+                        useCenter = false,
+                        topLeft = androidx.compose.ui.geometry.Offset(cx - 13f, cy - 1f),
+                        size = androidx.compose.ui.geometry.Size(26f, 14f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("نور، رفيقك في التركيز", fontWeight = FontWeight.Bold)
+                Text(message, color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
@@ -800,17 +913,165 @@ private fun <T> ChoiceChips(
 }
 
 @Composable
+private fun FocusScreen(
+    goals: List<AppGoalEntity>,
+    launchableApps: Map<String, String>,
+    usageRows: List<DailyUsageEntity>,
+    onSetGoal: (String, Int) -> Unit,
+    onDeleteGoal: (String) -> Unit,
+    onToggleGoal: (String, Boolean) -> Unit
+) {
+    var showAdd by remember { mutableStateOf(false) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardColor),
+                shape = RoundedCornerShape(24.dp)
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("خطة تقليل الإدمان", fontWeight = FontWeight.Bold)
+                    Text(
+                        "ابدأ بحد واقعي، وقلّصه تدريجيًا كل 3 أيام بمقدار 10 إلى 15 دقيقة. يرسل التطبيق تنبيهًا عند 80٪ ويعرض طبقة حماية عند تجاوز الحد.",
+                        color = Muted
+                    )
+                }
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("أهداف التطبيقات", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                Button(onClick = { showAdd = true }) {
+                    Icon(Icons.Outlined.Add, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("هدف")
+                }
+            }
+        }
+        if (goals.isEmpty()) {
+            item { EmptyCard("لم تضف هدفًا بعد. اختر تطبيقًا وحدد الحد اليومي بالدقائق.") }
+        } else {
+            goals.forEach { goal ->
+                item(key = goal.packageName) {
+                    val todayRows = usageRows.filter { it.packageName == goal.packageName && it.date == LocalDate.now().toString() }
+                    val usedMinutes = (todayRows.sumOf { it.durationMillis } / 60_000).toInt()
+                    val percent = if (goal.limitMinutes > 0) usedMinutes * 100 / goal.limitMinutes else 0
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = CardColor),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        launchableApps[goal.packageName] ?: goal.packageName,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text("${usedMinutes}د من ${goal.limitMinutes}د • ${percent.coerceAtMost(100)}٪", color = Cyan)
+                                }
+                                Switch(
+                                    checked = goal.enabled,
+                                    onCheckedChange = { onToggleGoal(goal.packageName, it) }
+                                )
+                            }
+                            Text(
+                                if (percent >= 100) "تم تجاوز الحد اليومي. خذ استراحة ثم حاول مرة أخرى."
+                                else "تبقى ${(goal.limitMinutes - usedMinutes).coerceAtLeast(0)} دقيقة وفق البيانات المسجلة.",
+                                color = Muted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            TextButton(onClick = { onDeleteGoal(goal.packageName) }) {
+                                Text("حذف الهدف", color = Color(0xFFFF9B9B))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (showAdd) {
+        AddGoalDialog(
+            apps = launchableApps,
+            onDismiss = { showAdd = false },
+            onSave = { packageName, minutes ->
+                onSetGoal(packageName, minutes)
+                showAdd = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun AddGoalDialog(
+    apps: Map<String, String>,
+    onDismiss: () -> Unit,
+    onSave: (String, Int) -> Unit
+) {
+    var selectedPackage by remember { mutableStateOf(apps.keys.firstOrNull().orEmpty()) }
+    var minutesText by remember { mutableStateOf("30") }
+    val minutes = minutesText.toIntOrNull()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("هدف تطبيق") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("التطبيق", color = Muted)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    apps.entries.take(20).forEach { (packageName, label) ->
+                        FilterChip(
+                            selected = selectedPackage == packageName,
+                            onClick = { selectedPackage = packageName },
+                            label = { Text(label, maxLines = 1) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = minutesText,
+                    onValueChange = { minutesText = it.filter(Char::isDigit) },
+                    label = { Text("الحد اليومي بالدقائق") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(selectedPackage, minutes ?: 30) },
+                enabled = selectedPackage.isNotBlank() && minutes != null && minutes in 5..720
+            ) { Text("حفظ") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+}
+
+@Composable
 private fun SettingsScreen(
     monitoringEnabled: Boolean,
     hasUsageAccess: Boolean,
     error: String?,
     onMonitoringChanged: (Boolean) -> Unit,
+    onStartMonitor: () -> Unit,
+    onStopMonitor: () -> Unit,
     onDeleteAll: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
+    var distractionMonitorEnabled by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -851,6 +1112,51 @@ private fun SettingsScreen(
                             onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
                         ) { Text("فتح إعداد Usage Access") }
                     }
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = CardColor), shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("حماية التطبيقات المشتتة", fontWeight = FontWeight.Bold)
+                    Text(
+                        "يعرض تنبيهًا فوق تطبيقات محددة ويوقف التفاعل فوقها عند تجاوز الحد، عبر طبقة Android اختيارية. لا يغلق التطبيق ولا يمنع الرجوع يدويًا.",
+                        color = Muted
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("تفعيل المراقبة", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = distractionMonitorEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled) {
+                                    if (!android.provider.Settings.canDrawOverlays(context)) {
+                                        context.startActivity(
+                                            Intent(
+                                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                android.net.Uri.parse("package:${context.packageName}")
+                                            )
+                                        )
+                                    } else {
+                                        distractionMonitorEnabled = true
+                                        onStartMonitor()
+                                    }
+                                } else {
+                                    distractionMonitorEnabled = false
+                                    onStopMonitor()
+                                }
+                            }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    android.net.Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        }
+                    ) { Text("إدارة إذن العرض فوق التطبيقات") }
                 }
             }
         }

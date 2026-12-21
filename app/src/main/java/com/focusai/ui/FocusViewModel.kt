@@ -10,6 +10,8 @@ import com.focusai.data.TaskEntity
 import com.focusai.data.TaskRepository
 import com.focusai.data.UsageRepository
 import com.focusai.data.DailyUsageEntity
+import com.focusai.data.AppGoalRepository
+import com.focusai.data.AppGoalEntity
 import com.focusai.work.UsageWorkScheduler
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
@@ -19,12 +21,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import android.content.Intent
+import com.focusai.service.DistractionMonitorService
 
 class FocusViewModel(
     private val tasksRepository: TaskRepository,
     private val usageRepository: UsageRepository,
     private val preferences: FocusPreferences,
-    private val appContext: Context
+    private val appContext: Context,
+    private val appGoalRepository: AppGoalRepository
 ) : ViewModel() {
     data class ChatMessage(val text: String, val fromAssistant: Boolean)
 
@@ -35,6 +40,11 @@ class FocusViewModel(
         ))
     )
     val chatMessages = _chatMessages.asStateFlow()
+    val appGoals = appGoalRepository.goals.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        emptyList()
+    )
 
     val tasks = tasksRepository.tasks.stateIn(
         viewModelScope,
@@ -130,11 +140,35 @@ class FocusViewModel(
             UsageWorkScheduler.stop(appContext)
             tasksRepository.deleteAll()
             usageRepository.deleteAll()
+            appGoalRepository.deleteAll()
             preferences.setMonitoringEnabled(false)
         }
     }
 
     fun labelFor(packageName: String): String = usageRepository.appLabel(packageName)
+
+    fun launchableApps(): Map<String, String> = usageRepository.launchableApps()
+
+    fun setAppGoal(packageName: String, limitMinutes: Int) {
+        launchSafely { appGoalRepository.setGoal(packageName, limitMinutes) }
+    }
+
+    fun setAppGoalEnabled(packageName: String, enabled: Boolean) {
+        launchSafely { appGoalRepository.setEnabled(packageName, enabled) }
+    }
+
+    fun deleteAppGoal(packageName: String) {
+        launchSafely { appGoalRepository.delete(packageName) }
+    }
+
+    fun startDistractionMonitor() {
+        val intent = Intent(appContext, DistractionMonitorService::class.java)
+        appContext.startForegroundService(intent)
+    }
+
+    fun stopDistractionMonitor() {
+        appContext.stopService(Intent(appContext, DistractionMonitorService::class.java))
+    }
 
     fun sendChatMessage(message: String) {
         val cleaned = message.trim()

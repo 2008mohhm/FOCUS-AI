@@ -2,6 +2,7 @@ package com.focusai.data
 
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -79,12 +80,49 @@ interface UsageDao {
     suspend fun deleteAllSnapshots()
 }
 
+@Entity(tableName = "app_goals")
+data class AppGoalEntity(
+    @androidx.room.PrimaryKey val packageName: String,
+    val limitMinutes: Int,
+    val enabled: Boolean = true
+)
+
+@Dao
+interface AppGoalDao {
+    @Query("SELECT * FROM app_goals WHERE enabled = 1")
+    fun observeEnabled(): Flow<List<AppGoalEntity>>
+
+    @Query("SELECT * FROM app_goals")
+    fun observeAll(): Flow<List<AppGoalEntity>>
+
+    @Query("SELECT * FROM app_goals WHERE enabled = 1")
+    suspend fun getEnabledOnce(): List<AppGoalEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(goal: AppGoalEntity)
+
+    @Query("UPDATE app_goals SET enabled = :enabled WHERE packageName = :packageName")
+    suspend fun setEnabled(packageName: String, enabled: Boolean)
+
+    @Query("DELETE FROM app_goals WHERE packageName = :packageName")
+    suspend fun delete(packageName: String)
+
+    @Query("DELETE FROM app_goals")
+    suspend fun deleteAll()
+}
+
 @Database(
-    entities = [TaskEntity::class, DailyUsageEntity::class, DailyUsageSnapshotEntity::class],
-    version = 1,
+    entities = [
+        TaskEntity::class,
+        DailyUsageEntity::class,
+        DailyUsageSnapshotEntity::class,
+        AppGoalEntity::class
+    ],
+    version = 2,
     exportSchema = true
 )
 abstract class FocusDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
     abstract fun usageDao(): UsageDao
+    abstract fun appGoalDao(): AppGoalDao
 }

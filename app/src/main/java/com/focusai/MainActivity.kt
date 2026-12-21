@@ -1,9 +1,13 @@
 package com.focusai
 
 import android.os.Bundle
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.core.app.ActivityCompat
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.focusai.ui.FocusApp
@@ -19,7 +23,8 @@ class MainActivity : ComponentActivity() {
                     app.tasks,
                     app.usage,
                     app.preferences,
-                    applicationContext
+                    applicationContext,
+                    app.appGoalRepository
                 ) as T
             }
         }
@@ -27,6 +32,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                3101
+            )
+        }
         setContent {
             FocusApp(viewModel)
         }

@@ -6,6 +6,8 @@ import com.focusai.data.FocusDatabase
 import com.focusai.data.FocusPreferences
 import com.focusai.data.TaskRepository
 import com.focusai.data.UsageRepository
+import com.focusai.data.AppGoalDao
+import com.focusai.data.AppGoalRepository
 
 class FocusApplication : Application() {
     lateinit var database: FocusDatabase
@@ -16,6 +18,10 @@ class FocusApplication : Application() {
         private set
     lateinit var usage: UsageRepository
         private set
+    lateinit var appGoals: AppGoalDao
+        private set
+    lateinit var appGoalRepository: AppGoalRepository
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -23,9 +29,11 @@ class FocusApplication : Application() {
             applicationContext,
             FocusDatabase::class.java,
             "focus-ai.db"
-        ).build()
+        ).fallbackToDestructiveMigration().build()
         preferences = FocusPreferences(applicationContext)
         tasks = TaskRepository(database.taskDao())
         usage = UsageRepository(applicationContext, database.usageDao())
+        appGoals = database.appGoalDao()
+        appGoalRepository = AppGoalRepository(appGoals)
     }
 }
