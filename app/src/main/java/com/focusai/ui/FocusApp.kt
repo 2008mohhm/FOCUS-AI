@@ -1,6 +1,10 @@
 package com.focusai.ui
 
+import android.app.Activity
 import android.content.Intent
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -24,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -61,27 +66,37 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.StrokeCap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.view.WindowInsetsControllerCompat
 import com.focusai.data.DayPart
 import com.focusai.data.RepeatRule
 import com.focusai.data.TaskEntity
@@ -92,12 +107,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import com.focusai.data.AppGoalEntity
-
-private val Navy = Color(0xFF07111F)
-private val CardColor = Color(0xFF111E31)
-private val Cyan = Color(0xFF49D7F2)
-private val Blue = Color(0xFF587BFF)
-private val Muted = Color(0xFF9AAAC0)
 
 private enum class Destination(val title: String) {
     HOME("الرئيسية"),
@@ -122,6 +131,7 @@ private enum class MascotType(val key: String, val arabicName: String) {
 @Composable
 fun FocusApp(viewModel: FocusViewModel) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val usageRows by viewModel.usageRows.collectAsStateWithLifecycle()
     val monitoringEnabled by viewModel.monitoringEnabled.collectAsStateWithLifecycle()
@@ -131,25 +141,51 @@ fun FocusApp(viewModel: FocusViewModel) {
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val appGoals by viewModel.appGoals.collectAsStateWithLifecycle()
     val selectedMascot by viewModel.selectedMascot.collectAsStateWithLifecycle()
+    val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
+    val reduceMotion by viewModel.reduceMotion.collectAsStateWithLifecycle()
+    var systemReduceMotion by remember(context) {
+        mutableStateOf(readSystemReduceMotion(context))
+    }
+    DisposableEffect(context) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                systemReduceMotion = readSystemReduceMotion(context)
+            }
+        }
+        context.contentResolver.registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+            false,
+            observer
+        )
+        context.contentResolver.registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.TRANSITION_ANIMATION_SCALE),
+            false,
+            observer
+        )
+        onDispose { context.contentResolver.unregisterContentObserver(observer) }
+    }
+    val effectiveReduceMotion = reduceMotion || systemReduceMotion
+    val palette = if (darkTheme) DarkFocusPalette else LightFocusPalette
     var destination by remember { mutableStateOf(Destination.HOME) }
     var showSettings by remember { mutableStateOf(false) }
 
-    MaterialTheme(
-        colorScheme = MaterialTheme.colorScheme.copy(
-            primary = Cyan,
-            secondary = Blue,
-            background = Navy,
-            surface = CardColor,
-            onBackground = Color(0xFFF4F7FC),
-            onSurface = Color(0xFFF4F7FC)
-        )
-    ) {
+    FocusDesignTheme(palette) {
+        SideEffect {
+            (hostView.context as? Activity)?.window?.let { window ->
+                window.statusBarColor = palette.background.toArgb()
+                window.navigationBarColor = palette.background.toArgb()
+                WindowInsetsControllerCompat(window, hostView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+        }
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Scaffold(
-                containerColor = Navy,
+                containerColor = palette.background,
                 bottomBar = {
                     if (!showSettings) {
-                        NavigationBar(containerColor = CardColor) {
+                        NavigationBar(containerColor = palette.surface) {
                             Destination.entries.forEach { item ->
                                 NavigationBarItem(
                                     selected = destination == item,
@@ -166,7 +202,15 @@ fun FocusApp(viewModel: FocusViewModel) {
                                             contentDescription = item.title
                                         )
                                     },
-                                    label = { Text(item.title) }
+                                    label = { Text(item.title, maxLines = 1) },
+                                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                        selectedIconColor = palette.primary,
+                                        selectedTextColor = palette.text,
+                                        indicatorColor = palette.primary.copy(alpha = 0.13f),
+                                        unselectedIconColor = palette.muted,
+                                        unselectedTextColor = palette.muted
+                                    ),
+                                    modifier = Modifier.testTag("nav_${item.name.lowercase()}")
                                 )
                             }
                         }
@@ -181,6 +225,10 @@ fun FocusApp(viewModel: FocusViewModel) {
                         onMonitoringChanged = viewModel::setMonitoringEnabled,
                         onStartMonitor = viewModel::startDistractionMonitor,
                         onStopMonitor = viewModel::stopDistractionMonitor,
+                        darkTheme = darkTheme,
+                        reduceMotion = reduceMotion,
+                        onDarkThemeChanged = viewModel::setDarkTheme,
+                        onReduceMotionChanged = viewModel::setReduceMotion,
                         onDeleteAll = viewModel::deleteAllData,
                         onBack = { showSettings = false },
                         modifier = Modifier.padding(padding)
@@ -189,6 +237,14 @@ fun FocusApp(viewModel: FocusViewModel) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        palette.background,
+                                        lerp(palette.background, palette.surface, 0.35f)
+                                    )
+                                )
+                            )
                             .padding(padding)
                     ) {
                         Header(
@@ -202,7 +258,12 @@ fun FocusApp(viewModel: FocusViewModel) {
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                             )
                         }
-                        when (destination) {
+                        Crossfade(
+                            targetState = destination,
+                            animationSpec = tween(if (effectiveReduceMotion) 0 else 180),
+                            label = "screen-transition"
+                        ) { screen ->
+                        when (screen) {
                             Destination.HOME -> HomeScreen(
                                 tasks = tasks,
                                 usageRows = usageRows,
@@ -213,6 +274,8 @@ fun FocusApp(viewModel: FocusViewModel) {
                                 onOpenTasks = { destination = Destination.TASKS },
                                 onTaskCompleted = viewModel::setTaskCompleted,
                                 mascot = selectedMascot,
+                                reduceMotion = effectiveReduceMotion,
+                                palette = palette,
                                 onMascotChange = viewModel::setMascot,
                                 labelFor = viewModel::labelFor
                             )
@@ -220,6 +283,10 @@ fun FocusApp(viewModel: FocusViewModel) {
                                 goals = appGoals,
                                 launchableApps = viewModel.launchableApps(),
                                 usageRows = usageRows,
+                                hasUsageAccess = hasUsageAccess,
+                                onOpenUsageAccess = {
+                                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                },
                                 onSetGoal = viewModel::setAppGoal,
                                 onDeleteGoal = viewModel::deleteAppGoal,
                                 onToggleGoal = viewModel::setAppGoalEnabled
@@ -242,6 +309,7 @@ fun FocusApp(viewModel: FocusViewModel) {
                                 onSend = viewModel::sendChatMessage
                             )
                         }
+                        }
                     }
                 }
             }
@@ -261,21 +329,21 @@ private fun Header(title: String, onSettings: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "FOCUS AI",
-                    color = Cyan,
+                    color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     "Take Control of Your Time",
-                    color = Muted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall
                 )
             }
             Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
         IconButton(onClick = onSettings) {
-            Icon(Icons.Outlined.Settings, contentDescription = "الإعدادات", tint = Muted)
+            Icon(Icons.Outlined.Settings, contentDescription = "الإعدادات", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -291,17 +359,28 @@ private fun HomeScreen(
     onOpenTasks: () -> Unit,
     onTaskCompleted: (String, Boolean) -> Unit,
     mascot: String,
+    reduceMotion: Boolean,
+    palette: FocusPalette,
     onMascotChange: (String) -> Unit,
     labelFor: (String) -> String
 ) {
     val today = LocalDate.now().toString()
+    val todayEpoch = LocalDate.now().toEpochDay()
     val todayUsage = usageRows.filter { it.date == today }
     val todayTotal = todayUsage.sumOf { it.durationMillis }
+    val completedTodayIds = tasks.filter { task ->
+        task.isCompleted && task.completedAtMillis?.let { millis ->
+            Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate() == LocalDate.now()
+        } == true
+    }.map { it.id }.toSet()
+    val dailyTasks = tasks.filter { it.dueEpochDay == todayEpoch || it.id in completedTodayIds }
     val completedToday = tasks.count { task ->
         task.isCompleted && task.completedAtMillis?.let { millis ->
             Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate() == LocalDate.now()
         } == true
     }
+    val dailyProgress = if (dailyTasks.isEmpty()) 0f
+    else completedToday.toFloat() / dailyTasks.size
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -309,7 +388,17 @@ private fun HomeScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { MascotCard(tasks, todayUsage, mascot, onMascotChange) }
+        item {
+            MascotCard(
+                tasks = tasks,
+                todayUsage = todayUsage,
+                selectedKey = mascot,
+                reduceMotion = reduceMotion,
+                palette = palette,
+                progress = dailyProgress,
+                onMascotChange = onMascotChange
+            )
+        }
         if (!hasUsageAccess) {
             item {
                 UsageAccessCard(onOpenUsageAccess)
@@ -405,10 +494,11 @@ private fun ActivityScreen(
             SectionTitle("استخدام التطبيقات")
             Text(
                 "تُحسب المدد من أحداث ظهور التطبيقات في المقدمة. تُحدّث الملخصات عند فتح التطبيق أو بواسطة مهمة خلفية دورية.",
-                color = Muted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall
             )
         }
+        item { ReportSummaryCard(usageRows) }
         if (!hasUsageAccess) {
             item { EmptyCard("إذن Usage Access اختياري. لن تُقرأ إحصاءات التطبيقات قبل منحه.") }
         } else if (usageRows.isEmpty()) {
@@ -422,7 +512,7 @@ private fun ActivityScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(formatDate(date), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text(formatDuration(entries.sumOf { it.durationMillis }), color = Cyan)
+                            Text(formatDuration(entries.sumOf { it.durationMillis }), color = MaterialTheme.colorScheme.primary)
                         }
                         UsageList(entries.sortedByDescending { it.durationMillis }, labelFor)
                     }
@@ -447,7 +537,7 @@ private fun ActivityScreen(
 @Composable
 private fun UsageAccessCard(onOpenSettings: () -> Unit) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = CardColor),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(22.dp)
     ) {
         Column(
@@ -457,7 +547,7 @@ private fun UsageAccessCard(onOpenSettings: () -> Unit) {
             Text("ابدأ ببياناتك الحقيقية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
                 "يتطلب قياس وقت التطبيقات إذن Usage Access من إعدادات Android. لا نطلب صلاحية الوصول إلى كل التطبيقات، وتبقى المهام متاحة دون هذا الإذن.",
-                color = Muted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium
             )
             Button(onClick = onOpenSettings) { Text("فتح إعداد Usage Access") }
@@ -470,29 +560,40 @@ private fun MascotCard(
     tasks: List<TaskEntity>,
     todayUsage: List<DailyUsageEntity>,
     selectedKey: String,
+    reduceMotion: Boolean,
+    palette: FocusPalette,
+    progress: Float,
     onMascotChange: (String) -> Unit
 ) {
     var showPicker by remember { mutableStateOf(false) }
     val selected = MascotType.entries.firstOrNull { it.key == selectedKey } ?: MascotType.NOVA
     val transition = rememberInfiniteTransition(label = "mascot")
-    val floatY by transition.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(
-            tween(1800, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse
-        ),
-        label = "float"
-    )
-    val glow by transition.animateFloat(
-        initialValue = 0.28f,
-        targetValue = 0.52f,
-        animationSpec = infiniteRepeatable(
-            tween(2200, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse
-        ),
-        label = "glow"
-    )
+    val floatY by if (reduceMotion) {
+        remember { mutableFloatStateOf(0f) }
+    } else {
+        transition.animateFloat(
+            initialValue = -5f,
+            targetValue = 5f,
+            animationSpec = infiniteRepeatable(
+                tween(1800, easing = FastOutSlowInEasing),
+                RepeatMode.Reverse
+            ),
+            label = "float"
+        )
+    }
+    val glow by if (reduceMotion) {
+        remember { mutableFloatStateOf(0.35f) }
+    } else {
+        transition.animateFloat(
+            initialValue = 0.28f,
+            targetValue = 0.52f,
+            animationSpec = infiniteRepeatable(
+                tween(2200, easing = FastOutSlowInEasing),
+                RepeatMode.Reverse
+            ),
+            label = "glow"
+        )
+    }
     val openTasks = tasks.count { !it.isCompleted }
     val topUsage = todayUsage.maxByOrNull { it.durationMillis }
     val message = when {
@@ -504,23 +605,46 @@ private fun MascotCard(
             "مساحتك هادئة اليوم. حدد مهمة صغيرة وخذ وقتًا لتقوم بها بتركيز."
     }
     Card(
-        colors = CardDefaults.cardColors(containerColor = CardColor),
-        shape = RoundedCornerShape(24.dp)
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(26.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            palette.primary.copy(alpha = 0.18f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val hour = java.time.LocalTime.now().hour
+            Text(
+                when (hour) {
+                    in 5..11 -> "صباح الخير"
+                    in 12..17 -> "مساءك هادئ"
+                    else -> "مساء الخير"
+                },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE، d MMMM", Locale("ar"))),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
             Box(
-                modifier = Modifier.size(92.dp),
+                modifier = Modifier
+                    .size(92.dp)
+                    .semantics { contentDescription = "شخصية ${selected.arabicName}" },
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.size(92.dp)) {
                     val cx = size.width / 2
                     val cy = size.height / 2 + floatY
                     drawCircle(
-                        color = Cyan.copy(alpha = glow * 0.42f),
+                        color = palette.cyan.copy(alpha = glow * 0.42f),
                         radius = size.minDimension * 0.42f
                     )
                     DrawCuteMascot(selected, cx, cy, size.minDimension)
@@ -529,7 +653,27 @@ private fun MascotCard(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("${selected.arabicName}، رفيقك في التركيز", fontWeight = FontWeight.Bold)
-                Text(message, color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    when {
+                        progress >= 0.75f -> "أداء رائع — أنت تقترب من هدفك"
+                        progress >= 0.35f -> "خطوة ثابتة تقرّبك من هدفك"
+                        topUsage != null && topUsage.durationMillis >= 60 * 60 * 1000L ->
+                            "توقف لحظة، التوازن يبدأ باستراحة صغيرة"
+                        else -> "لنبدأ بخطوة صغيرة اليوم"
+                    },
+                    color = MaterialTheme.colorScheme.tertiary,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                FocusProgressRing(progress = progress, palette = palette, reduceMotion = reduceMotion)
+                Text(
+                    "إنجاز اليوم",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1
+                )
             }
             }
             Row(
@@ -548,6 +692,47 @@ private fun MascotCard(
                 onMascotChange(mascot.key)
                 showPicker = false
             }
+        )
+    }
+}
+
+@Composable
+private fun FocusProgressRing(
+    progress: Float,
+    palette: FocusPalette,
+    reduceMotion: Boolean
+) {
+    val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(if (reduceMotion) 0 else 650, easing = FastOutSlowInEasing),
+        label = "daily-progress"
+    )
+    Box(
+        modifier = Modifier.size(58.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val strokeWidth = 5.dp.toPx()
+            drawArc(
+                color = palette.border,
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = Stroke(strokeWidth, cap = StrokeCap.Round)
+            )
+            drawArc(
+                brush = Brush.sweepGradient(listOf(palette.primary, palette.cyan, palette.violet)),
+                startAngle = -90f,
+                sweepAngle = 360f * animatedProgress,
+                useCenter = false,
+                style = Stroke(strokeWidth, cap = StrokeCap.Round)
+            )
+        }
+        Text(
+            "${(animatedProgress * 100).toInt()}٪",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }
@@ -579,7 +764,8 @@ private fun MascotPickerDialog(
                                 modifier = Modifier.weight(1f),
                                 colors = CardDefaults.cardColors(
                                     containerColor =
-                                        if (selected == mascot) Blue.copy(alpha = 0.34f) else CardColor
+                                        if (selected == mascot) MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                                        else MaterialTheme.colorScheme.surface
                                 ),
                                 shape = RoundedCornerShape(18.dp)
                             ) {
@@ -615,7 +801,8 @@ private fun DrawScope.DrawCuteMascot(
     mascot: MascotType,
     cx: Float,
     cy: Float,
-    diameter: Float
+    diameter: Float,
+    progress: Float = 0.5f
 ) {
     val r = diameter * 0.31f
     val shadowY = cy + r * 0.92f
@@ -646,6 +833,16 @@ private fun DrawScope.DrawCuteMascot(
             color = head,
             topLeft = Offset(cx - r * 0.60f, cy - r * 1.38f),
             size = Size(r * 0.42f, r * 1.15f)
+        )
+        drawOval(
+            color = Color(0xFFFFD6DD),
+            topLeft = Offset(cx - r * 0.51f, cy - r * 1.24f),
+            size = Size(r * 0.20f, r * 0.79f)
+        )
+        drawOval(
+            color = Color(0xFFFFD6DD),
+            topLeft = Offset(cx + r * 0.31f, cy - r * 1.24f),
+            size = Size(r * 0.20f, r * 0.79f)
         )
         drawOval(
             color = head,
@@ -722,7 +919,7 @@ private fun DrawScope.DrawCuteMascot(
     }
 
     if (mascot != MascotType.PENGUIN) {
-        val eyeColor = if (mascot == MascotType.PANDA || mascot == MascotType.RACCOON) Color(0xFF20252A) else Navy
+        val eyeColor = if (mascot == MascotType.PANDA || mascot == MascotType.RACCOON) Color(0xFF20252A) else Color(0xFF18213C)
         drawCircle(color = eyeColor, radius = r * 0.075f, center = Offset(cx - r * 0.34f, cy - r * 0.10f))
         drawCircle(color = eyeColor, radius = r * 0.075f, center = Offset(cx + r * 0.34f, cy - r * 0.10f))
     } else {
@@ -740,12 +937,15 @@ private fun DrawScope.DrawCuteMascot(
     }
     drawCircle(color = nose, radius = r * 0.09f, center = Offset(cx, cy + r * 0.19f))
     drawArc(
-        color = Navy,
-        startAngle = 20f,
-        sweepAngle = 140f,
+        color = Color(0xFF18213C),
+        startAngle = if (progress >= 0.65f) 15f else 205f,
+        sweepAngle = if (progress >= 0.65f) 150f else 130f,
         useCenter = false,
-        topLeft = Offset(cx - r * 0.24f, cy + r * 0.23f),
-        size = Size(r * 0.48f, r * 0.22f),
+        topLeft = Offset(
+            cx - r * 0.24f,
+            cy + if (progress >= 0.65f) r * 0.16f else r * 0.25f
+        ),
+        size = Size(r * 0.48f, if (progress >= 0.65f) r * 0.30f else r * 0.20f),
         style = Stroke(width = r * 0.035f)
     )
 }
@@ -759,33 +959,34 @@ private fun MetricCard(
 ) {
     Card(
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = CardColor),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(22.dp)
     ) {
         Column(
             Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = Cyan)
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(title, color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
 private fun WeeklyChart(rows: List<DailyUsageEntity>) {
+    val palette = LocalFocusPalette.current
     val totals = remember(rows) { rows.groupBy { it.date }.mapValues { (_, entries) -> entries.sumOf { it.durationMillis } } }
     val days = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()) }
     val values = days.map { totals[it.toString()] ?: 0L }
     val maxValue = values.maxOrNull() ?: 0L
     Card(
-        colors = CardDefaults.cardColors(containerColor = CardColor),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(22.dp)
     ) {
         Column(Modifier.padding(16.dp)) {
             if (rows.isEmpty()) {
-                Text("سيظهر الرسم بعد توفر إحصاءات فعلية.", color = Muted)
+                Text("سيظهر الرسم بعد توفر إحصاءات فعلية.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 Canvas(
                     modifier = Modifier
@@ -799,7 +1000,7 @@ private fun WeeklyChart(rows: List<DailyUsageEntity>) {
                         val barHeight = (size.height * heightRatio).coerceAtLeast(if (value > 0) 4.dp.toPx() else 0f)
                         val left = index * (barWidth + gap)
                         drawRoundRect(
-                            brush = Brush.verticalGradient(listOf(Cyan, Blue)),
+                            brush = Brush.verticalGradient(listOf(palette.cyan, palette.primary)),
                             topLeft = androidx.compose.ui.geometry.Offset(left, size.height - barHeight),
                             size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
                             cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2)
@@ -809,7 +1010,7 @@ private fun WeeklyChart(rows: List<DailyUsageEntity>) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     days.forEach { day ->
-                        Text(day.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale("ar")), color = Muted)
+                        Text(day.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale("ar")), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -819,8 +1020,9 @@ private fun WeeklyChart(rows: List<DailyUsageEntity>) {
 
 @Composable
 private fun UsageList(rows: List<DailyUsageEntity>, labelFor: (String) -> String) {
+    val palette = LocalFocusPalette.current
     Card(
-        colors = CardDefaults.cardColors(containerColor = CardColor),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(20.dp)
     ) {
         Column {
@@ -835,10 +1037,13 @@ private fun UsageList(rows: List<DailyUsageEntity>, labelFor: (String) -> String
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(if (index % 2 == 0) Blue.copy(alpha = 0.25f) else Cyan.copy(alpha = 0.18f)),
+                            .background(
+                                if (index % 2 == 0) palette.primary.copy(alpha = 0.16f)
+                                else palette.cyan.copy(alpha = 0.16f)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text((index + 1).toString(), color = Cyan, fontWeight = FontWeight.Bold)
+                        Text((index + 1).toString(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -846,15 +1051,96 @@ private fun UsageList(rows: List<DailyUsageEntity>, labelFor: (String) -> String
                         if (row.longestSessionMillis >= 60 * 60 * 1000L) {
                             Text(
                                 "جلسة طويلة · ${formatDuration(row.longestSessionMillis)}",
-                                color = Muted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
                     }
-                    Text(formatDuration(row.durationMillis), color = Cyan)
+                    Text(formatDuration(row.durationMillis), color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReportSummaryCard(rows: List<DailyUsageEntity>) {
+    val dayTotals = rows.groupBy { it.date }
+        .mapValues { (_, entries) -> entries.sumOf { it.durationMillis } }
+        .toSortedMap(compareByDescending { it })
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        Column(
+            Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("نظرة على السجل", fontWeight = FontWeight.Bold)
+            if (dayTotals.isEmpty()) {
+                Text(
+                    "يظهر التقرير بعد توفر بيانات استخدام حقيقية.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                val recentDays = dayTotals.values.take(7)
+                val availableTotal = recentDays.sum()
+                val average = availableTotal / recentDays.size
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ReportMetric(
+                        label = "المجموع المحفوظ",
+                        value = formatDuration(availableTotal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    ReportMetric(
+                        label = "متوسط الأيام المتاحة",
+                        value = formatDuration(average),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Text(
+                    "يشمل ${recentDays.size} أيام لها سجل استخدام، وليس بالضرورة كامل الأسبوع.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (dayTotals.size >= 2) {
+                    val recent = dayTotals.values.elementAt(0)
+                    val previous = dayTotals.values.elementAt(1)
+                    val change = recent - previous
+                    Text(
+                        "مقارنة بأحدث يومين مسجلين: ${
+                            if (change > 0) "زيادة ${formatDuration(change)}"
+                            else if (change < 0) "انخفاض ${formatDuration(-change)}"
+                            else "لا تغيير"
+                        }",
+                        color = if (change > 0) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportMetric(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(value, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -872,7 +1158,7 @@ private fun TasksScreen(
                 .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("تنظيم يومك", color = Muted, modifier = Modifier.weight(1f))
+            Text("تنظيم يومك", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             Button(onClick = { showAddDialog = true }) {
                 Icon(Icons.Outlined.Add, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
@@ -917,7 +1203,7 @@ private fun AssistantScreen(
     Column(Modifier.fillMaxSize()) {
         Text(
             "محرك محلي للقواعد والقوالب — لا إرسال خارج الجهاز",
-            color = Muted,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             style = MaterialTheme.typography.bodySmall
         )
@@ -942,7 +1228,8 @@ private fun AssistantScreen(
                         modifier = Modifier.fillMaxWidth(0.86f),
                         colors = CardDefaults.cardColors(
                             containerColor =
-                                if (message.fromAssistant) CardColor else Blue.copy(alpha = 0.42f)
+                                if (message.fromAssistant) MaterialTheme.colorScheme.surface
+                                else MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
                         ),
                         shape = RoundedCornerShape(
                             topStart = 18.dp,
@@ -989,7 +1276,7 @@ private fun AssistantScreen(
 @Composable
 private fun TaskRow(task: TaskEntity, onCompleted: (Boolean) -> Unit) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = CardColor),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(18.dp)
     ) {
         Row(
@@ -1007,7 +1294,8 @@ private fun TaskRow(task: TaskEntity, onCompleted: (Boolean) -> Unit) {
                 Text(
                     task.title,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (task.isCompleted) Muted else Color(0xFFF4F7FC)
+                    color = if (task.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurface
                 )
                 val metadata = listOfNotNull(
                     task.dueEpochDay?.let { LocalDate.ofEpochDay(it).format(DateTimeFormatter.ISO_LOCAL_DATE) },
@@ -1016,7 +1304,7 @@ private fun TaskRow(task: TaskEntity, onCompleted: (Boolean) -> Unit) {
                     when (task.dayPart) { "MORNING" -> "صباحية"; "EVENING" -> "مسائية"; else -> null }
                 )
                 if (metadata.isNotEmpty()) {
-                    Text(metadata.joinToString(" • "), color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(metadata.joinToString(" • "), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -1112,7 +1400,7 @@ private fun <T> ChoiceChips(
     onSelected: (T) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Muted)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1133,6 +1421,8 @@ private fun FocusScreen(
     goals: List<AppGoalEntity>,
     launchableApps: Map<String, String>,
     usageRows: List<DailyUsageEntity>,
+    hasUsageAccess: Boolean,
+    onOpenUsageAccess: () -> Unit,
     onSetGoal: (String, Int) -> Unit,
     onDeleteGoal: (String) -> Unit,
     onToggleGoal: (String, Boolean) -> Unit
@@ -1143,16 +1433,19 @@ private fun FocusScreen(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (!hasUsageAccess) {
+            item { UsageAccessCard(onOpenUsageAccess) }
+        }
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = CardColor),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(24.dp)
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("خطة تقليل الإدمان", fontWeight = FontWeight.Bold)
                     Text(
-                        "ابدأ بحد واقعي، وقلّصه تدريجيًا كل 3 أيام بمقدار 10 إلى 15 دقيقة. يرسل التطبيق تنبيهًا عند 80٪ ويعرض طبقة حماية عند تجاوز الحد.",
-                        color = Muted
+                        "ابدأ بحد واقعي، وقلّصه تدريجيًا كل 3 أيام بمقدار 10 إلى 15 دقيقة. يحتاج قياس التقدم إلى Usage Access، وتحتاج طبقة الحماية إلى إذن العرض فوق التطبيقات.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1176,7 +1469,7 @@ private fun FocusScreen(
                     val usedMinutes = (todayRows.sumOf { it.durationMillis } / 60_000).toInt()
                     val percent = if (goal.limitMinutes > 0) usedMinutes * 100 / goal.limitMinutes else 0
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = CardColor),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1186,7 +1479,7 @@ private fun FocusScreen(
                                         launchableApps[goal.packageName] ?: goal.packageName,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Text("${usedMinutes}د من ${goal.limitMinutes}د • ${percent.coerceAtMost(100)}٪", color = Cyan)
+                                    Text("${usedMinutes}د من ${goal.limitMinutes}د • ${percent.coerceAtMost(100)}٪", color = MaterialTheme.colorScheme.primary)
                                 }
                                 Switch(
                                     checked = goal.enabled,
@@ -1196,7 +1489,7 @@ private fun FocusScreen(
                             Text(
                                 if (percent >= 100) "تم تجاوز الحد اليومي. خذ استراحة ثم حاول مرة أخرى."
                                 else "تبقى ${(goal.limitMinutes - usedMinutes).coerceAtLeast(0)} دقيقة وفق البيانات المسجلة.",
-                                color = Muted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall
                             )
                             TextButton(onClick = { onDeleteGoal(goal.packageName) }) {
@@ -1240,7 +1533,7 @@ private fun AddGoalDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("التطبيق", color = Muted)
+                Text("التطبيق", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1281,6 +1574,10 @@ private fun SettingsScreen(
     onMonitoringChanged: (Boolean) -> Unit,
     onStartMonitor: () -> Unit,
     onStopMonitor: () -> Unit,
+    darkTheme: Boolean,
+    reduceMotion: Boolean,
+    onDarkThemeChanged: (Boolean) -> Unit,
+    onReduceMotionChanged: (Boolean) -> Unit,
     onDeleteAll: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -1303,12 +1600,55 @@ private fun SettingsScreen(
             item { Text(error, color = Color(0xFFFF9B9B)) }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = CardColor), shape = RoundedCornerShape(20.dp)) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(22.dp)
+            ) {
+                Column(
+                    Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("المظهر والحركة", fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (darkTheme) "الوضع الداكن" else "الوضع الفاتح")
+                            Text(
+                                "ألوان مصممة خصيصًا لكل وضع",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = darkTheme,
+                            onCheckedChange = onDarkThemeChanged,
+                            modifier = Modifier.testTag("theme_toggle")
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("تقليل الحركة")
+                            Text(
+                                "إيقاف حركة الشخصية والحلقات",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = reduceMotion,
+                            onCheckedChange = onReduceMotionChanged,
+                            modifier = Modifier.testTag("reduce_motion_toggle")
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("مراقبة الاستخدام", fontWeight = FontWeight.Bold)
                     Text(
                         "عند التفعيل، يحفظ التطبيق ملخصات محلية للأيام الأخيرة. قد تتأخر المهمة الخلفية بحسب قيود النظام.",
-                        color = Muted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("تفعيل حفظ الملخصات", modifier = Modifier.weight(1f))
@@ -1323,7 +1663,7 @@ private fun SettingsScreen(
                         )
                     }
                     if (!hasUsageAccess) {
-                        Text("يلزم منح Usage Access من إعدادات Android.", color = Cyan)
+                        Text("يلزم منح Usage Access من إعدادات Android.", color = MaterialTheme.colorScheme.primary)
                         OutlinedButton(
                             onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
                         ) { Text("فتح إعداد Usage Access") }
@@ -1332,12 +1672,12 @@ private fun SettingsScreen(
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = CardColor), shape = RoundedCornerShape(20.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("حماية التطبيقات المشتتة", fontWeight = FontWeight.Bold)
                     Text(
                         "يعرض تنبيهًا فوق تطبيقات محددة ويوقف التفاعل فوقها عند تجاوز الحد، عبر طبقة Android اختيارية. لا يغلق التطبيق ولا يمنع الرجوع يدويًا.",
-                        color = Muted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("تفعيل المراقبة", modifier = Modifier.weight(1f))
@@ -1377,10 +1717,10 @@ private fun SettingsScreen(
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = CardColor), shape = RoundedCornerShape(20.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("البيانات والخصوصية", fontWeight = FontWeight.Bold)
-                    Text("المهام وملخصات الاستخدام محفوظة محليًا على الجهاز.", color = Muted)
+                    Text("المهام وملخصات الاستخدام محفوظة محليًا على الجهاز.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(
                         onClick = { confirmDelete = true },
                         modifier = Modifier.fillMaxWidth()
@@ -1394,8 +1734,8 @@ private fun SettingsScreen(
         }
         item {
             Text(
-                "النسخ الاحتياطي المشفر، النقاط، المنبه، جلسات التركيز والمساعد ليست ضمن هذه المرحلة.",
-                color = Muted,
+                "النسخ الاحتياطي المشفر والنقاط والمنبه ومؤقت جلسات التركيز ما زالت قيد التطوير.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall
             )
         }
@@ -1430,10 +1770,10 @@ private fun SectionTitle(title: String, modifier: Modifier = Modifier) {
 private fun EmptyCard(text: String, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = CardColor),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(18.dp)
     ) {
-        Text(text, modifier = Modifier.padding(16.dp), color = Muted)
+        Text(text, modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -1443,6 +1783,17 @@ private fun formatDuration(millis: Long): String {
     val remainingMinutes = minutes % 60
     return if (hours > 0) "${hours}س ${remainingMinutes}د" else "${remainingMinutes}د"
 }
+
+private fun readSystemReduceMotion(context: android.content.Context): Boolean =
+    Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f
+    ) == 0f || Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.TRANSITION_ANIMATION_SCALE,
+        1f
+    ) == 0f
 
 private fun formatDate(date: String): String =
     runCatching { LocalDate.parse(date).format(DateTimeFormatter.ofPattern("EEEE، d MMM", Locale("ar"))) }

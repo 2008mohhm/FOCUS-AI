@@ -13,6 +13,8 @@ private val Context.focusDataStore by preferencesDataStore(name = "focus_prefere
 class FocusPreferences(private val context: Context) {
     private val monitoringKey = booleanPreferencesKey("usage_monitoring_enabled")
     private val mascotKey = stringPreferencesKey("selected_mascot")
+    private val darkThemeKey = booleanPreferencesKey("dark_theme")
+    private val reduceMotionKey = booleanPreferencesKey("reduce_motion")
 
     val monitoringEnabled: Flow<Boolean> = context.focusDataStore.data.map { preferences ->
         preferences[monitoringKey] ?: false
@@ -28,5 +30,21 @@ class FocusPreferences(private val context: Context) {
 
     suspend fun setSelectedMascot(mascot: String) {
         context.focusDataStore.edit { it[mascotKey] = mascot }
+    }
+
+    val darkTheme: Flow<Boolean> = context.focusDataStore.data.map { preferences ->
+        preferences[darkThemeKey] ?: true
+    }
+
+    suspend fun setDarkTheme(enabled: Boolean) {
+        context.focusDataStore.edit { it[darkThemeKey] = enabled }
+    }
+
+    val reduceMotion: Flow<Boolean> = context.focusDataStore.data.map { preferences ->
+        preferences[reduceMotionKey] ?: false
+    }
+
+    suspend fun setReduceMotion(enabled: Boolean) {
+        context.focusDataStore.edit { it[reduceMotionKey] = enabled }
     }
 }

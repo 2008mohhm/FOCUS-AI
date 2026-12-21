@@ -2,6 +2,8 @@ package com.focusai
 
 import android.app.Application
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.focusai.data.FocusDatabase
 import com.focusai.data.FocusPreferences
 import com.focusai.data.TaskRepository
@@ -29,11 +31,25 @@ class FocusApplication : Application() {
             applicationContext,
             FocusDatabase::class.java,
             "focus-ai.db"
-        ).fallbackToDestructiveMigration().build()
+        ).addMigrations(MIGRATION_1_2).build()
         preferences = FocusPreferences(applicationContext)
         tasks = TaskRepository(database.taskDao())
         usage = UsageRepository(applicationContext, database.usageDao())
         appGoals = database.appGoalDao()
         appGoalRepository = AppGoalRepository(appGoals)
+    }
+
+    private companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS app_goals (
+                        packageName TEXT NOT NULL PRIMARY KEY,
+                        limitMinutes INTEGER NOT NULL,
+                        enabled INTEGER NOT NULL
+                    )""".trimIndent()
+                )
+            }
+        }
     }
 }

@@ -50,6 +50,16 @@ class FocusViewModel(
         SharingStarted.WhileSubscribed(5_000),
         "NOVA"
     )
+    val darkTheme = preferences.darkTheme.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        true
+    )
+    val reduceMotion = preferences.reduceMotion.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        false
+    )
 
     val tasks = tasksRepository.tasks.stateIn(
         viewModelScope,
@@ -168,6 +178,14 @@ class FocusViewModel(
 
     fun setMascot(mascot: String) {
         launchSafely { preferences.setSelectedMascot(mascot) }
+    }
+
+    fun setDarkTheme(enabled: Boolean) {
+        launchSafely { preferences.setDarkTheme(enabled) }
+    }
+
+    fun setReduceMotion(enabled: Boolean) {
+        launchSafely { preferences.setReduceMotion(enabled) }
     }
 
     fun startDistractionMonitor() {
